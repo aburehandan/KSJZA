@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">KSJZA</string>
+    <string name="app_tagline">Kegiatan Sarweh Jamaah Zainal Abidin</string>
+    <string name="sign_in_with_google">Masuk dengan Google</string>
+    <string name="sign_out">Keluar</string>
+    <string name="nav_dashboard">Beranda</string>
+    <string name="nav_members">Anggota</string>
+    <string name="nav_schedule">Jadwal</string>
+    <string name="nav_draw">Undian</string>
+    <string name="share_report">Bagikan Laporan</string>
+</resources>
