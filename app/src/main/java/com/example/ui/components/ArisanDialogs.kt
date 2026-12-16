@@ -9,19 +9,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,12 +50,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.ArisanFrequency
 import com.example.data.model.ArisanGroup
 import com.example.data.model.ArisanMember
-import com.example.data.model.DrawHistory
 import com.example.data.model.KasTransactionType
-import com.example.ui.theme.MonospaceFontFamily
+import com.example.data.model.PaymentPeriod
 import com.example.ui.util.formatDateMillis
 import com.example.ui.util.formatRupiah
-import com.example.ui.util.formatTimestamp
 import java.util.Calendar
 
 @Composable
@@ -67,10 +61,18 @@ fun CreateOrEditArisanDialog(
     initial: ArisanGroup? = null,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, contributionAmount: Long, kasAmount: Long, frequency: ArisanFrequency) -> Unit,
+    onSave: (
+        name: String,
+        description: String,
+        contributionAmount: Long,
+        kasAmount: Long,
+        frequency: ArisanFrequency,
+        firstEventLocation: String,
+    ) -> Unit,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var description by remember { mutableStateOf(initial?.description ?: "") }
+    var firstLocation by remember { mutableStateOf("") }
     var amountText by remember {
         mutableStateOf((initial?.contributionAmount ?: 100_000L).toString())
     }
@@ -86,7 +88,7 @@ fun CreateOrEditArisanDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
         title = {
             Text(
-                text = if (initial == null) "Buat Grup Arisan" else "Edit Grup Arisan",
+                text = if (initial == null) "Buat Grup Kegiatan" else "Edit Grup Kegiatan",
                 style = MaterialTheme.typography.titleLarge,
             )
         },
@@ -103,13 +105,32 @@ fun CreateOrEditArisanDialog(
                         name = it.take(60)
                         validationError = null
                     },
-                    label = { Text("Nama Grup Arisan") },
-                    placeholder = { Text("Misal: Arisan Sarweh KSJZA") },
+                    label = { Text("Nama Grup KSJZA") },
+                    placeholder = { Text("Misal: Sarweh Jamaah KSJZA") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("arisan_name_input"),
                 )
+
+                if (initial == null) {
+                    OutlinedTextField(
+                        value = firstLocation,
+                        onValueChange = {
+                            firstLocation = it.take(100)
+                            validationError = null
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null)
+                        },
+                        label = { Text("Tempat Acara Pertama (Opsional)") },
+                        placeholder = { Text("Misal: Rumah Bapak Ahmad / Masjid") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("first_location_input"),
+                    )
+                }
 
                 OutlinedTextField(
                     value = amountText,
@@ -143,7 +164,7 @@ fun CreateOrEditArisanDialog(
                 )
 
                 Text(
-                    text = "Frekuensi Putaran",
+                    text = "Frekuensi Pertemuan",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -167,7 +188,7 @@ fun CreateOrEditArisanDialog(
                     value = description,
                     onValueChange = { description = it.take(200) },
                     label = { Text("Catatan / Aturan (Opsional)") },
-                    placeholder = { Text("Misal: Kocokan tiap minggu") },
+                    placeholder = { Text("Misal: Acara bergilir ke rumah anggota") },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -189,10 +210,17 @@ fun CreateOrEditArisanDialog(
                     val amount = amountText.toLongOrNull() ?: 0L
                     val kasAmount = if (kasAmountText.isBlank()) 0L else (kasAmountText.toLongOrNull() ?: -1L)
                     when {
-                        trimmed.length < 3 -> validationError = "Nama arisan minimal 3 karakter."
+                        trimmed.length < 3 -> validationError = "Nama grup minimal 3 karakter."
                         amount <= 0L -> validationError = "Nominal uang arisan harus lebih dari Rp 0."
                         kasAmount < 0L -> validationError = "Nominal uang kas tidak valid."
-                        else -> onSave(trimmed, description.trim(), amount, kasAmount, frequency)
+                        else -> onSave(
+                            trimmed,
+                            description.trim(),
+                            amount,
+                            kasAmount,
+                            frequency,
+                            firstLocation.trim(),
+                        )
                     }
                 },
                 modifier = Modifier.testTag("save_arisan_button"),
@@ -250,9 +278,8 @@ fun MemberFormDialog(
                 OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it.take(25) },
-                    label = { Text("No. HP / Catatan (Opsional)") },
-                    placeholder = { Text("Misal: 0812xxxx") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    label = { Text("No. HP / Alamat Singkat (Opsional)") },
+                    placeholder = { Text("Misal: 0812xxxx / Blok C") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -268,7 +295,7 @@ fun MemberFormDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Status Anggota Aktif", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Anggota nonaktif tidak ikut jadwal dan kocokan.",
+                                "Anggota nonaktif tidak muncul di checklist iuran.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -311,30 +338,53 @@ fun MemberFormDialog(
 }
 
 @Composable
-fun CreatePeriodDialog(
+fun CreateOrEditPeriodDialog(
+    initial: PaymentPeriod? = null,
     nextPeriodNumber: Long,
     defaultAmount: Long,
     defaultKasAmount: Long,
     defaultIntervalDays: Int,
+    members: List<ArisanMember>,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onCreate: (title: String, dueDateMillis: Long, amount: Long, kasAmount: Long) -> Unit,
+    onSave: (
+        title: String,
+        eventLocation: String,
+        dueDateMillis: Long,
+        amount: Long,
+        kasAmount: Long,
+        completed: Boolean,
+    ) -> Unit,
 ) {
-    var title by remember { mutableStateOf("Putaran #$nextPeriodNumber") }
-    var amountText by remember { mutableStateOf(defaultAmount.toString()) }
-    var kasAmountText by remember { mutableStateOf(defaultKasAmount.toString()) }
-    var selectedOffsetDays by remember { mutableLongStateOf(defaultIntervalDays.toLong()) }
+    var title by remember { mutableStateOf(initial?.title ?: "Pertemuan #$nextPeriodNumber") }
+    var eventLocation by remember { mutableStateOf(initial?.eventLocation ?: "") }
+    var amountText by remember {
+        mutableStateOf((initial?.contributionAmount ?: defaultAmount).toString())
+    }
+    var kasAmountText by remember {
+        mutableStateOf((initial?.kasAmount ?: defaultKasAmount).toString())
+    }
+    var completed by remember { mutableStateOf(initial?.completed ?: false) }
+    var dueDateMillis by remember {
+        mutableLongStateOf(
+            initial?.dueDateMillis ?: Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, defaultIntervalDays)
+            }.timeInMillis
+        )
+    }
+    var selectedOffsetDays by remember { mutableLongStateOf(if (initial == null) defaultIntervalDays.toLong() else -1L) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val dueDateMillis = remember(selectedOffsetDays) {
-        Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_YEAR, selectedOffsetDays.toInt())
-        }.timeInMillis
-    }
+    val activeMembers = remember(members) { members.filter { it.active } }
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        title = { Text("Jadwal Putaran Baru", style = MaterialTheme.typography.titleLarge) },
+        title = {
+            Text(
+                text = if (initial == null) "Jadwal & Tempat Acara Baru" else "Ubah Jadwal & Tempat Acara",
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -348,12 +398,62 @@ fun CreatePeriodDialog(
                         title = it.take(80)
                         validationError = null
                     },
-                    label = { Text("Label Putaran") },
+                    label = { Text("Label Pertemuan") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("period_title_input"),
                 )
+
+                OutlinedTextField(
+                    value = eventLocation,
+                    onValueChange = {
+                        eventLocation = it.take(100)
+                        validationError = null
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null)
+                    },
+                    label = { Text("Nama Tempat Acara") },
+                    placeholder = { Text("Misal: Rumah Bapak Ahmad") },
+                    supportingText = { Text("Ketik nama tempat atau pilih rumah anggota di bawah") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("period_location_input"),
+                )
+
+                if (activeMembers.isNotEmpty()) {
+                    Text(
+                        text = "Pilih Cepat Rumah Anggota:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        activeMembers.forEach { member ->
+                            val houseLabel = "Rumah ${member.name}"
+                            FilterChip(
+                                selected = eventLocation.equals(houseLabel, ignoreCase = true),
+                                onClick = {
+                                    eventLocation = houseLabel.take(100)
+                                    validationError = null
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Home,
+                                        contentDescription = null,
+                                    )
+                                },
+                                label = { Text(houseLabel) },
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = amountText,
@@ -382,7 +482,7 @@ fun CreatePeriodDialog(
                 )
 
                 Text(
-                    text = "Jatuh Tempo: ${formatDateMillis(dueDateMillis)}",
+                    text = "Tanggal Acara: ${formatDateMillis(dueDateMillis)}",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -396,9 +496,32 @@ fun CreatePeriodDialog(
                     listOf(0L to "Hari Ini", 7L to "+7 Hari", 14L to "+14 Hari", 30L to "+30 Hari").forEach { (days, label) ->
                         FilterChip(
                             selected = selectedOffsetDays == days,
-                            onClick = { selectedOffsetDays = days },
+                            onClick = {
+                                selectedOffsetDays = days
+                                dueDateMillis = Calendar.getInstance().apply {
+                                    add(Calendar.DAY_OF_YEAR, days.toInt())
+                                }.timeInMillis
+                            },
                             label = { Text(label) },
                         )
+                    }
+                }
+
+                if (initial != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Tandai Acara Selesai", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Aktifkan jika pertemuan di lokasi ini sudah terlaksana.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = completed, onCheckedChange = { completed = it })
                     }
                 }
 
@@ -419,15 +542,15 @@ fun CreatePeriodDialog(
                     val amount = amountText.toLongOrNull() ?: 0L
                     val kasAmount = if (kasAmountText.isBlank()) 0L else (kasAmountText.toLongOrNull() ?: -1L)
                     when {
-                        trimmed.length < 2 -> validationError = "Label putaran minimal 2 karakter."
+                        trimmed.length < 2 -> validationError = "Label pertemuan minimal 2 karakter."
                         amount <= 0L -> validationError = "Nominal uang arisan harus lebih dari Rp 0."
                         kasAmount < 0L -> validationError = "Nominal uang kas tidak valid."
-                        else -> onCreate(trimmed, dueDateMillis, amount, kasAmount)
+                        else -> onSave(trimmed, eventLocation.trim(), dueDateMillis, amount, kasAmount, completed)
                     }
                 },
                 modifier = Modifier.testTag("save_period_button"),
             ) {
-                Text("Buat Jadwal")
+                Text(if (initial == null) "Buat Jadwal" else "Simpan")
             }
         },
         dismissButton = {
@@ -551,127 +674,6 @@ fun CreateKasTransactionDialog(
     )
 }
 
-@Composable
-fun DrawAuditDetailDialog(
-    arisanName: String,
-    draw: DrawHistory,
-    onShare: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.EmojiEvents,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(34.dp),
-            )
-        },
-        title = {
-            Text(
-                text = "Bukti Pengundian #${draw.periodNumber}",
-                style = MaterialTheme.typography.titleLarge,
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Pemenang Terpilih",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Text(
-                            text = draw.winnerName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Hadiah Dana Arisan: ${formatRupiah(draw.prizeAmount)}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontFamily = MonospaceFontFamily,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Grup: $arisanName (Siklus ${draw.cycleNumber})",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = "Waktu Undian: ${formatTimestamp(draw.drawnAt)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "Kandidat yang Diikutkan (${draw.eligibleCount} anggota):",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Text(
-                    text = draw.candidateSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Verified,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Kode Verifikasi Acak (SHA-256)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = draw.auditHash,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = MonospaceFontFamily,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onShare) {
-                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Bagikan Bukti")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Tutup")
-            }
-        },
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArisanSwitcherSheet(
@@ -692,12 +694,12 @@ fun ArisanSwitcherSheet(
                 .padding(bottom = 28.dp),
         ) {
             Text(
-                text = "Pilih Grup Arisan",
+                text = "Pilih Grup KSJZA",
                 style = MaterialTheme.typography.titleLarge,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Kelola beberapa grup arisan dalam satu akun secara terpisah.",
+                text = "Semua data tersimpan lokal di perangkat tanpa memerlukan koneksi internet.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -762,7 +764,7 @@ fun ArisanSwitcherSheet(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Buat Grup Arisan Baru")
+                Text("Buat Grup Baru")
             }
         }
     }
@@ -771,8 +773,8 @@ fun ArisanSwitcherSheet(
         val target = pendingDelete!!
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Hapus Grup Arisan?") },
-            text = { Text("Grup \"${target.name}\" akan dihapus dari daftar Anda.") },
+            title = { Text("Hapus Grup Kegiatan?") },
+            text = { Text("Grup \"${target.name}\" dan seluruh datanya akan dihapus dari perangkat.") },
             confirmButton = {
                 Button(
                     onClick = {

@@ -24,9 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,27 +58,23 @@ import com.example.ui.theme.SuccessGreen
 
 private enum class MemberFilter(val label: String) {
     ALL("Semua"),
-    ELIGIBLE("Belum Menang"),
-    WON("Sudah Menang"),
+    ACTIVE("Aktif"),
     INACTIVE("Nonaktif"),
 }
 
 @Composable
 fun MembersScreen(
     workspace: ArisanWorkspaceData,
-    isBusy: Boolean,
     onAddMember: () -> Unit,
     onEditMember: (ArisanMember) -> Unit,
     onDeleteMember: (ArisanMember) -> Unit,
-    onStartNewCycle: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(MemberFilter.ALL) }
     var confirmDelete by remember { mutableStateOf<ArisanMember?>(null) }
 
-    val activeMembers = workspace.members.filter { it.active }
-    val eligibleCount = activeMembers.count { !it.hasWonInCycle }
-    val wonCount = activeMembers.count { it.hasWonInCycle }
+    val activeCount = workspace.members.count { it.active }
+    val inactiveCount = workspace.members.count { !it.active }
 
     val filteredMembers = remember(workspace.members, query, filter) {
         workspace.members.filter { member ->
@@ -89,8 +83,7 @@ fun MembersScreen(
                 member.phone.contains(query, ignoreCase = true)
             val matchesFilter = when (filter) {
                 MemberFilter.ALL -> true
-                MemberFilter.ELIGIBLE -> member.active && !member.hasWonInCycle
-                MemberFilter.WON -> member.active && member.hasWonInCycle
+                MemberFilter.ACTIVE -> member.active
                 MemberFilter.INACTIVE -> !member.active
             }
             matchesQuery && matchesFilter
@@ -106,48 +99,6 @@ fun MembersScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (workspace.cycleCompleted) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.EmojiEvents,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Siklus #${workspace.arisan.currentCycle} Selesai!",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Semua anggota aktif sudah mendapatkan giliran menang pada siklus ini.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Button(
-                                    enabled = !isBusy,
-                                    onClick = onStartNewCycle,
-                                    modifier = Modifier.testTag("start_new_cycle_button"),
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Mulai Siklus #${workspace.arisan.currentCycle + 1}")
-                                }
-                            }
-                        }
-                    }
-                }
-
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
@@ -163,13 +114,13 @@ fun MembersScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = "${activeMembers.size} Anggota Aktif",
+                                    text = "$activeCount Anggota Aktif",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                                 Text(
-                                    text = "$eligibleCount belum menang • $wonCount sudah menang",
+                                    text = "${workspace.members.size} terdaftar • $inactiveCount nonaktif",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
@@ -188,7 +139,7 @@ fun MembersScreen(
                         value = query,
                         onValueChange = { query = it },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        placeholder = { Text("Cari nama atau nomor anggota...") },
+                        placeholder = { Text("Cari nama atau catatan anggota...") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -238,7 +189,7 @@ fun MembersScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = if (workspace.members.isEmpty()) {
-                                        "Catat anggota arisan pertama Anda untuk mulai melacak iuran dan pengundian."
+                                        "Catat anggota jamaah pertama Anda untuk pencatatan iuran dan jadwal tempat acara."
                                     } else {
                                         "Ubah kata kunci pencarian atau pilih filter lain."
                                     },
@@ -286,7 +237,7 @@ fun MembersScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Hapus Anggota?") },
-            text = { Text("Hapus \"${target.name}\" dari daftar anggota arisan ini?") },
+            text = { Text("Hapus \"${target.name}\" dari daftar anggota grup ini?") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -338,7 +289,6 @@ private fun MemberCard(
                     .clip(CircleShape)
                     .background(
                         if (!member.active) MaterialTheme.colorScheme.surfaceVariant
-                        else if (member.hasWonInCycle) MaterialTheme.colorScheme.secondaryContainer
                         else MaterialTheme.colorScheme.primaryContainer
                     ),
                 contentAlignment = Alignment.Center,
@@ -348,7 +298,6 @@ private fun MemberCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (!member.active) MaterialTheme.colorScheme.onSurfaceVariant
-                    else if (member.hasWonInCycle) MaterialTheme.colorScheme.onSecondaryContainer
                     else MaterialTheme.colorScheme.primary,
                 )
             }
@@ -368,21 +317,13 @@ private fun MemberCard(
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                val (badgeBg, badgeTextColor, badgeLabel) = when {
-                    !member.active -> Triple(
+                val (badgeBg, badgeTextColor, badgeLabel) = if (member.active) {
+                    Triple(SuccessContainer, SuccessGreen, "Aktif")
+                } else {
+                    Triple(
                         MaterialTheme.colorScheme.surfaceVariant,
                         MaterialTheme.colorScheme.onSurfaceVariant,
                         "Nonaktif"
-                    )
-                    member.hasWonInCycle -> Triple(
-                        SuccessContainer,
-                        SuccessGreen,
-                        "Menang Putaran #${member.wonPeriod}"
-                    )
-                    else -> Triple(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.onPrimaryContainer,
-                        "Belum Menang"
                     )
                 }
                 Surface(color = badgeBg, shape = RoundedCornerShape(50)) {

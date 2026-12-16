@@ -24,13 +24,12 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,8 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.model.DrawHistory
-import com.example.data.model.PeriodStatus
+import com.example.data.model.PaymentPeriod
 import com.example.ui.ArisanWorkspaceData
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldDeep
@@ -66,10 +64,12 @@ import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldDarkText
 import com.example.ui.theme.GoldSoft
 import com.example.ui.theme.MonospaceFontFamily
+import com.example.ui.theme.SuccessContainer
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.WarningContainer
 import com.example.ui.util.formatDateMillis
 import com.example.ui.util.formatRupiah
-import com.example.ui.util.formatTimestamp
 
 @Composable
 fun DashboardScreen(
@@ -79,8 +79,8 @@ fun DashboardScreen(
     onNavigateToSchedule: () -> Unit,
     onNavigateToKas: () -> Unit,
     onAddKasTransaction: () -> Unit,
-    onNavigateToDraw: () -> Unit,
-    onInspectDraw: (DrawHistory) -> Unit,
+    onCreatePeriod: () -> Unit,
+    onEditPeriod: (PaymentPeriod) -> Unit,
 ) {
     val activeMembers = workspace.members.filter { it.active }
     val activePeriod = workspace.activePeriod
@@ -89,8 +89,7 @@ fun DashboardScreen(
     val paidArisanCount = activeMembers.count { it.id in paidArisanSet }
     val paidKasCount = activeMembers.count { it.id in paidKasSet }
     val totalActive = activeMembers.size
-    val wonCount = activeMembers.count { it.hasWonInCycle }
-    val cycleProgress = if (totalActive > 0) wonCount.toFloat() / totalActive.toFloat() else 0f
+    val activePeriodProgress = if (totalActive > 0) paidArisanCount.toFloat() / totalActive.toFloat() else 0f
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -103,12 +102,14 @@ fun DashboardScreen(
             item {
                 UangArisanHeroCard(
                     workspace = workspace,
-                    wonCount = wonCount,
+                    paidArisanCount = paidArisanCount,
                     totalActive = totalActive,
-                    cycleProgress = cycleProgress,
+                    periodProgress = activePeriodProgress,
                     onEditArisan = onEditArisan,
                     onNavigateToSchedule = onNavigateToSchedule,
-                    onNavigateToDraw = onNavigateToDraw,
+                    onSetLocationOrCreatePeriod = {
+                        if (activePeriod != null) onEditPeriod(activePeriod) else onCreatePeriod()
+                    },
                 )
             }
 
@@ -129,13 +130,13 @@ fun DashboardScreen(
                         icon = Icons.Rounded.Groups,
                         label = "Anggota Aktif",
                         value = "$totalActive orang",
-                        subValue = "${workspace.eligibleForDrawAll.size} belum menang",
+                        subValue = "${workspace.members.size} terdaftar",
                         onClick = onNavigateToMembers,
                         modifier = Modifier.weight(1f),
                     )
                     QuickStatCard(
                         icon = Icons.Rounded.Payments,
-                        label = "Iuran per Putaran",
+                        label = "Iuran per Pertemuan",
                         value = formatRupiah(workspace.arisan.contributionAmount),
                         subValue = if (workspace.arisan.kasAmount > 0L) {
                             "+ Kas ${formatRupiah(workspace.arisan.kasAmount)}"
@@ -150,7 +151,6 @@ fun DashboardScreen(
 
             if (activePeriod != null) {
                 item {
-                    val periodProgress = if (totalActive > 0) paidArisanCount.toFloat() / totalActive.toFloat() else 0f
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -176,39 +176,75 @@ fun DashboardScreen(
                                     Text(
                                         text = activePeriod.title,
                                         style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
                                     )
                                 }
-                                Surface(
-                                    color = if (activePeriod.statusEnum() == PeriodStatus.OPEN) {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                ) {
-                                    Text(
-                                        text = activePeriod.statusEnum().label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (activePeriod.statusEnum() == PeriodStatus.OPEN) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        },
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        color = if (!activePeriod.completed) WarningContainer else SuccessContainer,
+                                        shape = RoundedCornerShape(50),
+                                    ) {
+                                        Text(
+                                            text = activePeriod.statusLabel(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (!activePeriod.completed) WarningAmber else SuccessGreen,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                    IconButton(onClick = { onEditPeriod(activePeriod) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "Ubah tempat acara",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onEditPeriod(activePeriod) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Tempat Acara",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                        )
+                                        Text(
+                                            text = activePeriod.eventLocation.ifBlank { "Belum ditentukan — ketuk untuk pilih rumah anggota" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Jatuh tempo ${formatDateMillis(activePeriod.dueDateMillis)} • Arisan Lunas $paidArisanCount/$totalActive" +
+                                text = "Tanggal ${formatDateMillis(activePeriod.dueDateMillis)} • Arisan Lunas $paidArisanCount/$totalActive" +
                                     if (activePeriod.kasAmount > 0L) " • Kas Lunas $paidKasCount/$totalActive" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             LinearProgressIndicator(
-                                progress = { periodProgress },
+                                progress = { activePeriodProgress },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(8.dp)
@@ -221,7 +257,7 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Arisan: ${formatRupiah(paidArisanCount * activePeriod.contributionAmount)}",
+                                    text = "Arisan Terkumpul: ${formatRupiah(paidArisanCount * activePeriod.contributionAmount)}",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontFamily = MonospaceFontFamily,
                                     color = MaterialTheme.colorScheme.primary,
@@ -254,32 +290,26 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Riwayat Pemenang",
+                            text = "Daftar Jadwal & Tempat Acara",
                             style = MaterialTheme.typography.titleLarge,
                         )
                         Text(
-                            text = "Ketuk kartu untuk melihat kode verifikasi SHA-256",
+                            text = "Ketuk jadwal untuk ubah lokasi rumah anggota",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(50),
-                    ) {
-                        Text(
-                            text = "${workspace.draws.size} Putaran",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        )
+                    FilledTonalButton(onClick = onCreatePeriod) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Tambah")
                     }
                 }
             }
 
-            if (workspace.draws.isEmpty()) {
+            if (workspace.periods.isEmpty()) {
                 item {
                     OutlinedCard(
                         shape = RoundedCornerShape(20.dp),
@@ -292,34 +322,42 @@ fun DashboardScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.EmojiEvents,
+                                imageVector = Icons.Rounded.Home,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(40.dp),
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Belum Ada Riwayat Pemenang",
+                                text = "Belum Ada Jadwal Acara",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Tambahkan anggota dan catat pembayaran iuran arisan, lalu jalankan pengocokan acak yang adil.",
+                                text = "Buat jadwal pertemuan baru dan tentukan rumah anggota tempat acara berlangsung.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(modifier = Modifier.height(14.dp))
-                            FilledTonalButton(onClick = onNavigateToDraw) {
-                                Icon(Icons.Rounded.Casino, contentDescription = null, modifier = Modifier.size(18.dp))
+                            FilledTonalButton(onClick = onCreatePeriod) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Buka Halaman Undian")
+                                Text("Buat Jadwal Acara")
                             }
                         }
                     }
                 }
             } else {
-                items(workspace.draws, key = { it.id }) { draw ->
-                    WinnerHistoryCard(draw = draw, onClick = { onInspectDraw(draw) })
+                items(workspace.periods, key = { it.id }) { period ->
+                    val paidCount = activeMembers.count {
+                        it.id in workspace.paidMemberIdsByPeriod[period.id].orEmpty()
+                    }
+                    EventLocationHistoryCard(
+                        period = period,
+                        paidCount = paidCount,
+                        totalActive = totalActive,
+                        onClick = { onEditPeriod(period) },
+                    )
                 }
             }
 
@@ -331,13 +369,16 @@ fun DashboardScreen(
 @Composable
 private fun UangArisanHeroCard(
     workspace: ArisanWorkspaceData,
-    wonCount: Int,
+    paidArisanCount: Int,
     totalActive: Int,
-    cycleProgress: Float,
+    periodProgress: Float,
     onEditArisan: () -> Unit,
     onNavigateToSchedule: () -> Unit,
-    onNavigateToDraw: () -> Unit,
+    onSetLocationOrCreatePeriod: () -> Unit,
 ) {
+    val activePeriod = workspace.activePeriod
+    val activePeriodCollected = activePeriod?.let { paidArisanCount * it.contributionAmount } ?: 0L
+
     Card(
         shape = RoundedCornerShape(26.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
@@ -378,7 +419,7 @@ private fun UangArisanHeroCard(
                         shape = RoundedCornerShape(50),
                     ) {
                         Text(
-                            text = "Dana Arisan • Siklus #${workspace.arisan.currentCycle} Putaran #${workspace.arisan.currentPeriod}",
+                            text = "Uang Arisan • ${workspace.periods.size} Pertemuan • Offline",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -387,7 +428,7 @@ private fun UangArisanHeroCard(
                     IconButton(onClick = onEditArisan) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit pengaturan arisan",
+                            contentDescription = "Edit pengaturan grup",
                             tint = Color.White,
                         )
                     }
@@ -396,12 +437,12 @@ private fun UangArisanHeroCard(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Saldo Uang Arisan",
+                    text = "Total Uang Arisan Terkumpul",
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White.copy(alpha = 0.85f),
                 )
                 Text(
-                    text = formatRupiah(workspace.availableArisanBalance),
+                    text = formatRupiah(workspace.totalArisanIn),
                     style = MaterialTheme.typography.displaySmall,
                     fontFamily = MonospaceFontFamily,
                     color = Color.White,
@@ -421,13 +462,13 @@ private fun UangArisanHeroCard(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Arisan Masuk",
+                                text = activePeriod?.title ?: "Pertemuan Aktif",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.8f),
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = formatRupiah(workspace.totalArisanIn),
+                                text = formatRupiah(activePeriodCollected),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontFamily = MonospaceFontFamily,
                                 color = Color.White,
@@ -442,17 +483,17 @@ private fun UangArisanHeroCard(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Tersalurkan (Pemenang)",
+                                text = "Tempat Acara",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.8f),
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = formatRupiah(workspace.totalArisanDisbursed),
+                                text = activePeriod?.eventLocation?.ifBlank { "Belum diatur" } ?: "-",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontFamily = MonospaceFontFamily,
                                 color = GoldBright,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -465,12 +506,12 @@ private fun UangArisanHeroCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Progres Pemenang Siklus Ini",
+                        text = "Pelunasan Arisan Pertemuan Ini",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.85f),
                     )
                     Text(
-                        text = "$wonCount / $totalActive Anggota",
+                        text = "$paidArisanCount / $totalActive Anggota",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
@@ -478,7 +519,7 @@ private fun UangArisanHeroCard(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { cycleProgress },
+                    progress = { periodProgress },
                     color = GoldBright,
                     trackColor = Color.White.copy(alpha = 0.22f),
                     modifier = Modifier
@@ -494,7 +535,7 @@ private fun UangArisanHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
-                        onClick = onNavigateToDraw,
+                        onClick = onSetLocationOrCreatePeriod,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = GoldBright,
                             contentColor = Color(0xFF3E1C00),
@@ -503,11 +544,11 @@ private fun UangArisanHeroCard(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("dashboard_draw_cta"),
+                            .testTag("dashboard_location_cta"),
                     ) {
-                        Icon(Icons.Rounded.Casino, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Kocok Undian", style = MaterialTheme.typography.labelLarge)
+                        Text("Tempat Acara", style = MaterialTheme.typography.labelLarge)
                     }
                     Button(
                         onClick = onNavigateToSchedule,
@@ -575,7 +616,7 @@ private fun UangKasCard(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Terpisah dari dana undian arisan",
+                            text = "Terpisah dari Uang Arisan",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -736,8 +777,10 @@ private fun QuickStatCard(
 }
 
 @Composable
-fun WinnerHistoryCard(
-    draw: DrawHistory,
+private fun EventLocationHistoryCard(
+    period: PaymentPeriod,
+    paidCount: Int,
+    totalActive: Int,
     onClick: () -> Unit,
 ) {
     Card(
@@ -758,55 +801,52 @@ fun WinnerHistoryCard(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.EmojiEvents,
+                    imageVector = Icons.Rounded.LocationOn,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = draw.winnerName,
+                    text = period.eventLocation.ifBlank { "Tempat belum ditentukan" },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Putaran #${draw.periodNumber} (Siklus ${draw.cycleNumber}) • ${formatTimestamp(draw.drawnAt)}",
+                    text = "${period.title} • ${formatDateMillis(period.dueDateMillis)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Verified,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    color = if (!period.completed) WarningContainer else SuccessContainer,
+                    shape = RoundedCornerShape(50),
+                ) {
                     Text(
-                        text = "SHA: ${draw.auditHash.take(12)}...",
+                        text = period.statusLabel(),
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = MonospaceFontFamily,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (!period.completed) WarningAmber else SuccessGreen,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = formatRupiah(draw.prizeAmount),
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "$paidCount/$totalActive lunas",
+                    style = MaterialTheme.typography.labelLarge,
                     fontFamily = MonospaceFontFamily,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "${draw.eligibleCount} peserta",
+                    text = formatRupiah(paidCount * period.contributionAmount),
                     style = MaterialTheme.typography.labelSmall,
+                    fontFamily = MonospaceFontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

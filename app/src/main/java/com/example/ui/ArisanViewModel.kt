@@ -5,20 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.ArisanFrequency
 import com.example.data.model.ArisanGroup
 import com.example.data.model.ArisanMember
-import com.example.data.model.DrawHistory
 import com.example.data.model.KasTransaction
 import com.example.data.model.KasTransactionType
 import com.example.data.model.MemberPayment
 import com.example.data.model.PaymentPeriod
-import com.example.data.model.PeriodStatus
 import com.example.data.model.UiState
 import com.example.data.repository.ArisanRepository
-import com.example.ui.util.generateDrawAuditHash
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,18 +27,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.security.SecureRandom
-
-sealed interface DrawAnimationState {
-    data object Idle : DrawAnimationState
-    data class Spinning(
-        val highlightedName: String,
-        val candidateNames: List<String>,
-        val progress: Float,
-    ) : DrawAnimationState
-
-    data class Revealed(val drawHistory: DrawHistory) : DrawAnimationState
-}
 
 data class ArisanWorkspaceData(
     val arisan: ArisanGroup,
@@ -52,11 +34,8 @@ data class ArisanWorkspaceData(
     val periods: List<PaymentPeriod>,
     val payments: List<MemberPayment>,
     val kasTransactions: List<KasTransaction>,
-    val draws: List<DrawHistory>,
     // Uang Arisan (strictly separated from Uang Kas)
     val totalArisanIn: Long,
-    val totalArisanDisbursed: Long,
-    val availableArisanBalance: Long,
     // Uang Kas (iuran kas anggota + pemasukan kas manual - pengeluaran kas)
     val kasFromMembers: Long,
     val kasManualIncome: Long,
@@ -66,21 +45,15 @@ data class ArisanWorkspaceData(
     val activePeriod: PaymentPeriod?,
     val paidMemberIdsByPeriod: Map<String, Set<String>>,
     val kasPaidMemberIdsByPeriod: Map<String, Set<String>>,
-    val eligibleForDrawAll: List<ArisanMember>,
-    val cycleCompleted: Boolean,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ArisanViewModel(
     private val repository: ArisanRepository,
-    private val currentUserId: String,
 ) : ViewModel() {
 
     private val _selectedArisanId = MutableStateFlow<String?>(null)
     val selectedArisanId: StateFlow<String?> = _selectedArisanId.asStateFlow()
-
-    private val _drawAnimationState = MutableStateFlow<DrawAnimationState>(DrawAnimationState.Idle)
-    val drawAnimationState: StateFlow<DrawAnimationState> = _drawAnimationState.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -89,7 +62,7 @@ class ArisanViewModel(
     val events = _events.asSharedFlow()
 
     val arisansState: StateFlow<UiState<List<ArisanGroup>>> =
-        wrapFlowAsUiState(repository.observeArisans(currentUserId), "Gagal memuat daftar arisan")
+        wrapFlowAsUiState(repository.observeArisans(), "Gagal memuat daftar grup")
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -116,15 +89,12 @@ class ArisanViewModel(
                         flowOf(UiState.Success(null))
                     } else {
                         combine(
-                            repository.observeMembers(currentUserId, active.id),
-                            repository.observePeriods(currentUserId, active.id),
-                            repository.observePayments(currentUserId, active.id),
-                            repository.observeKasTransactions(currentUserId, active.id),
-                            repository.observeDraws(currentUserId, active.id),
-                        ) { members, periods, payments, kasTransactions, draws ->
+                            repository.observeMembers(active.id),
+                            repository.observePeriods(active.id),
+                            repository.observePayments(active.id),
+                            repository.observeKasTransactions(active.id),
+                        ) { members, periods, payments, kasTransactions ->
                             val totalArisanIn = payments.filter { it.paid }.sumOf { it.amount }
-                            val totalArisanDisbursed = draws.sumOf { it.prizeAmount }
-                            val availableArisanBalance = (totalArisanIn - totalArisanDisbursed).coerceAtLeast(0L)
 
                             val kasFromMembers = payments.filter { it.kasPaid }.sumOf { it.kasAmount }
                             val kasManualIncome = kasTransactions
@@ -147,13 +117,9 @@ class ArisanViewModel(
                                 .mapValues { entry -> entry.value.map { it.memberId }.toSet() }
 
                             val activePeriod = periods
-                                .filter { it.statusEnum() == PeriodStatus.OPEN }
+                                .filter { !it.completed }
                                 .minByOrNull { it.periodNumber }
                                 ?: periods.maxByOrNull { it.periodNumber }
-
-                            val activeMembers = members.filter { it.active }
-                            val eligible = activeMembers.filter { !it.hasWonInCycle }
-                            val cycleCompleted = activeMembers.isNotEmpty() && eligible.isEmpty()
 
                             UiState.Success(
                                 ArisanWorkspaceData(
@@ -162,10 +128,7 @@ class ArisanViewModel(
                                     periods = periods,
                                     payments = payments,
                                     kasTransactions = kasTransactions,
-                                    draws = draws,
                                     totalArisanIn = totalArisanIn,
-                                    totalArisanDisbursed = totalArisanDisbursed,
-                                    availableArisanBalance = availableArisanBalance,
                                     kasFromMembers = kasFromMembers,
                                     kasManualIncome = kasManualIncome,
                                     totalKasIn = totalKasIn,
@@ -174,17 +137,11 @@ class ArisanViewModel(
                                     activePeriod = activePeriod,
                                     paidMemberIdsByPeriod = paidMap,
                                     kasPaidMemberIdsByPeriod = kasPaidMap,
-                                    eligibleForDrawAll = eligible,
-                                    cycleCompleted = cycleCompleted,
                                 )
                             ) as UiState<ArisanWorkspaceData?>
                         }.catch { error ->
-                            val firestoreError = generateSequence(error) { it.cause }
-                                .filterIsInstance<FirebaseFirestoreException>()
-                                .firstOrNull()
-                            if (firestoreError == null && error is CancellationException) throw error
-                            val rootError = firestoreError ?: error
-                            emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat detail arisan"))
+                            if (error is CancellationException) throw error
+                            emit(UiState.Error(error.localizedMessage ?: "Gagal memuat data kegiatan"))
                         }
                     }
                 }
@@ -201,23 +158,12 @@ class ArisanViewModel(
     ): Flow<UiState<T>> =
         flow.map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                emit(UiState.Error(rootError.localizedMessage ?: fallbackError))
+                if (error is CancellationException) throw error
+                emit(UiState.Error(error.localizedMessage ?: fallbackError))
             }
-
-    fun syncUserProfile(user: FirebaseUser) {
-        viewModelScope.launch {
-            repository.ensureUserProfile(user)
-        }
-    }
 
     fun selectArisan(arisanId: String) {
         _selectedArisanId.value = arisanId
-        _drawAnimationState.value = DrawAnimationState.Idle
     }
 
     fun createArisan(
@@ -226,18 +172,26 @@ class ArisanViewModel(
         contributionAmount: Long,
         kasAmount: Long,
         frequency: ArisanFrequency,
+        firstEventLocation: String,
         onDone: () -> Unit = {},
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.createArisan(name, description, contributionAmount, kasAmount, frequency)
+            val result = repository.createArisan(
+                name = name,
+                description = description,
+                contributionAmount = contributionAmount,
+                kasAmount = kasAmount,
+                frequency = frequency,
+                firstEventLocation = firstEventLocation,
+            )
             _isBusy.value = false
             result.onSuccess { newId ->
                 _selectedArisanId.value = newId
-                _events.tryEmit("Grup arisan \"$name\" berhasil dibuat.")
+                _events.tryEmit("Grup \"$name\" berhasil dibuat.")
                 onDone()
             }.onFailure { e ->
-                _events.tryEmit(e.localizedMessage ?: "Gagal membuat arisan.")
+                _events.tryEmit(e.localizedMessage ?: "Gagal membuat grup.")
             }
         }
     }
@@ -256,10 +210,10 @@ class ArisanViewModel(
             val result = repository.updateArisan(arisanId, name, description, contributionAmount, kasAmount, frequency)
             _isBusy.value = false
             result.onSuccess {
-                _events.tryEmit("Pengaturan arisan diperbarui.")
+                _events.tryEmit("Pengaturan grup diperbarui.")
                 onDone()
             }.onFailure { e ->
-                _events.tryEmit(e.localizedMessage ?: "Gagal memperbarui arisan.")
+                _events.tryEmit(e.localizedMessage ?: "Gagal memperbarui grup.")
             }
         }
     }
@@ -273,10 +227,10 @@ class ArisanViewModel(
                 if (_selectedArisanId.value == arisanId) {
                     _selectedArisanId.value = null
                 }
-                _events.tryEmit("Grup arisan dihapus.")
+                _events.tryEmit("Grup dihapus.")
                 onDone()
             }.onFailure { e ->
-                _events.tryEmit(e.localizedMessage ?: "Gagal menghapus arisan.")
+                _events.tryEmit(e.localizedMessage ?: "Gagal menghapus grup.")
             }
         }
     }
@@ -333,6 +287,7 @@ class ArisanViewModel(
         arisan: ArisanGroup,
         existingPeriods: List<PaymentPeriod>,
         title: String,
+        eventLocation: String,
         dueDateMillis: Long,
         contributionAmount: Long,
         kasAmount: Long,
@@ -344,8 +299,8 @@ class ArisanViewModel(
             val result = repository.createPeriod(
                 arisanId = arisan.id,
                 periodNumber = nextNumber,
-                cycleNumber = arisan.currentCycle,
                 title = title,
+                eventLocation = eventLocation,
                 dueDateMillis = dueDateMillis,
                 contributionAmount = contributionAmount,
                 kasAmount = kasAmount,
@@ -355,7 +310,51 @@ class ArisanViewModel(
                 _events.tryEmit("Jadwal $title berhasil ditambahkan.")
                 onDone()
             }.onFailure { e ->
-                _events.tryEmit(e.localizedMessage ?: "Gagal membuat jadwal putaran.")
+                _events.tryEmit(e.localizedMessage ?: "Gagal membuat jadwal pertemuan.")
+            }
+        }
+    }
+
+    fun updatePeriod(
+        periodId: String,
+        title: String,
+        eventLocation: String,
+        dueDateMillis: Long,
+        contributionAmount: Long,
+        kasAmount: Long,
+        completed: Boolean,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.updatePeriod(
+                periodId = periodId,
+                title = title,
+                eventLocation = eventLocation,
+                dueDateMillis = dueDateMillis,
+                contributionAmount = contributionAmount,
+                kasAmount = kasAmount,
+                completed = completed,
+            )
+            _isBusy.value = false
+            result.onSuccess {
+                _events.tryEmit("Jadwal & tempat acara diperbarui.")
+                onDone()
+            }.onFailure { e ->
+                _events.tryEmit(e.localizedMessage ?: "Gagal memperbarui jadwal.")
+            }
+        }
+    }
+
+    fun deletePeriod(arisanId: String, period: PaymentPeriod) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.deletePeriod(arisanId, period.id)
+            _isBusy.value = false
+            result.onSuccess {
+                _events.tryEmit("Jadwal \"${period.title}\" dihapus.")
+            }.onFailure { e ->
+                _events.tryEmit(e.localizedMessage ?: "Gagal menghapus jadwal.")
             }
         }
     }
@@ -435,93 +434,6 @@ class ArisanViewModel(
                 _events.tryEmit("Transaksi \"${tx.title}\" dihapus.")
             }.onFailure { e ->
                 _events.tryEmit(e.localizedMessage ?: "Gagal menghapus transaksi kas.")
-            }
-        }
-    }
-
-    fun runFairDraw(
-        workspace: ArisanWorkspaceData,
-        period: PaymentPeriod,
-        candidates: List<ArisanMember>,
-        prizeAmount: Long,
-    ) {
-        if (_drawAnimationState.value is DrawAnimationState.Spinning || _isBusy.value) return
-        if (candidates.isEmpty()) {
-            _events.tryEmit("Tidak ada kandidat yang memenuhi syarat untuk dikocok.")
-            return
-        }
-        viewModelScope.launch {
-            _isBusy.value = true
-            val secureRandom = SecureRandom()
-            val winnerIndex = secureRandom.nextInt(candidates.size)
-            val winner = candidates[winnerIndex]
-            val candidateNames = candidates.map { it.name }
-
-            val steps = 24
-            for (step in 1..steps) {
-                val progress = step.toFloat() / steps.toFloat()
-                val shownName = if (step == steps) {
-                    winner.name
-                } else {
-                    candidates[(step + secureRandom.nextInt(candidates.size)) % candidates.size].name
-                }
-                _drawAnimationState.value = DrawAnimationState.Spinning(
-                    highlightedName = shownName,
-                    candidateNames = candidateNames,
-                    progress = progress,
-                )
-                val stepDelay = when {
-                    step < 12 -> 55L
-                    step < 19 -> 95L
-                    else -> 160L
-                }
-                delay(stepDelay)
-            }
-
-            val auditHash = generateDrawAuditHash(
-                arisanId = workspace.arisan.id,
-                periodId = period.id,
-                winnerId = winner.id,
-                candidateIds = candidates.map { it.id },
-            )
-
-            val result = repository.executeFairDraw(
-                arisanId = workspace.arisan.id,
-                period = period,
-                winner = winner,
-                eligibleMembers = candidates,
-                prizeAmount = prizeAmount,
-                auditHash = auditHash,
-            )
-            _isBusy.value = false
-            result.onSuccess { draw ->
-                _drawAnimationState.value = DrawAnimationState.Revealed(draw)
-                _events.tryEmit("Selamat! ${draw.winnerName} terpilih sebagai pemenang Putaran #${draw.periodNumber}.")
-            }.onFailure { e ->
-                _drawAnimationState.value = DrawAnimationState.Idle
-                _events.tryEmit(e.localizedMessage ?: "Gagal menyimpan hasil pengundian.")
-            }
-        }
-    }
-
-    fun dismissDrawReveal() {
-        _drawAnimationState.value = DrawAnimationState.Idle
-    }
-
-    fun startNewCycle(workspace: ArisanWorkspaceData) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            val nextPeriod = (workspace.periods.maxOfOrNull { it.periodNumber } ?: 0L) + 1L
-            val result = repository.startNewCycle(
-                arisan = workspace.arisan,
-                members = workspace.members,
-                nextPeriodNumber = nextPeriod,
-            )
-            _isBusy.value = false
-            result.onSuccess {
-                _events.tryEmit("Siklus #${workspace.arisan.currentCycle + 1} dimulai! Semua anggota siap diundi kembali.")
-            }.onFailure { e ->
-                _events.tryEmit(e.localizedMessage ?: "Gagal memulai siklus baru.")
             }
         }
     }

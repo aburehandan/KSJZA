@@ -23,19 +23,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ArisanMember
 import com.example.data.model.PaymentPeriod
-import com.example.data.model.PeriodStatus
 import com.example.ui.ArisanWorkspaceData
 import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldDarkText
@@ -67,6 +71,8 @@ import com.example.ui.util.formatRupiah
 fun ScheduleScreen(
     workspace: ArisanWorkspaceData,
     onCreatePeriod: () -> Unit,
+    onEditPeriod: (PaymentPeriod) -> Unit,
+    onDeletePeriod: (PaymentPeriod) -> Unit,
     onToggleArisanPayment: (period: PaymentPeriod, member: ArisanMember, currentlyPaid: Boolean) -> Unit,
     onToggleKasPayment: (period: PaymentPeriod, member: ArisanMember, currentlyKasPaid: Boolean) -> Unit,
     onNavigateToMembers: () -> Unit,
@@ -75,6 +81,7 @@ fun ScheduleScreen(
     var selectedPeriodId by remember(workspace.arisan.id) {
         mutableStateOf(workspace.activePeriod?.id ?: periods.firstOrNull()?.id)
     }
+    var confirmDeletePeriod by remember { mutableStateOf<PaymentPeriod?>(null) }
 
     LaunchedEffect(periods, workspace.activePeriod?.id) {
         if (selectedPeriodId == null || periods.none { it.id == selectedPeriodId }) {
@@ -104,9 +111,9 @@ fun ScheduleScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Jadwal Pembayaran", style = MaterialTheme.typography.titleLarge)
+                        Text("Jadwal & Tempat Acara", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "Catat pelunasan Uang Arisan dan Uang Kas secara terpisah",
+                            text = "Atur lokasi rumah anggota serta iuran Arisan & Kas secara terpisah",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -117,7 +124,7 @@ fun ScheduleScreen(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Putaran")
+                        Text("Jadwal")
                     }
                 }
             }
@@ -131,11 +138,12 @@ fun ScheduleScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         periods.forEach { period ->
+                            val shortLocation = period.eventLocation.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
                             FilterChip(
                                 selected = period.id == selectedPeriod?.id,
                                 onClick = { selectedPeriodId = period.id },
                                 label = {
-                                    Text("#${period.periodNumber} • ${if (period.statusEnum() == PeriodStatus.DRAWN) "Selesai" else "Aktif"}")
+                                    Text("#${period.periodNumber}$shortLocation")
                                 },
                             )
                         }
@@ -162,10 +170,10 @@ fun ScheduleScreen(
                                 modifier = Modifier.size(40.dp),
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("Belum Ada Jadwal Putaran", style = MaterialTheme.typography.titleMedium)
+                            Text("Belum Ada Jadwal Pertemuan", style = MaterialTheme.typography.titleMedium)
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(onClick = onCreatePeriod) {
-                                Text("Buat Putaran Pertama")
+                                Text("Buat Jadwal Pertama")
                             }
                         }
                     }
@@ -196,65 +204,103 @@ fun ScheduleScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = selectedPeriod.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Surface(
-                                    color = if (selectedPeriod.statusEnum() == PeriodStatus.OPEN) {
-                                        WarningContainer
-                                    } else {
-                                        SuccessContainer
-                                    },
-                                    shape = RoundedCornerShape(50),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
                                 ) {
                                     Text(
-                                        text = selectedPeriod.statusEnum().label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selectedPeriod.statusEnum() == PeriodStatus.OPEN) {
-                                            WarningAmber
-                                        } else {
-                                            SuccessGreen
-                                        },
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        text = selectedPeriod.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        color = if (!selectedPeriod.completed) WarningContainer else SuccessContainer,
+                                        shape = RoundedCornerShape(50),
+                                    ) {
+                                        Text(
+                                            text = selectedPeriod.statusLabel(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (!selectedPeriod.completed) WarningAmber else SuccessGreen,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = { onEditPeriod(selectedPeriod) },
+                                        modifier = Modifier.testTag("edit_period_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "Ubah jadwal dan tempat acara",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (periods.size > 1) {
+                                        IconButton(
+                                            onClick = { confirmDeletePeriod = selectedPeriod },
+                                            modifier = Modifier.testTag("delete_period_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Hapus jadwal",
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(6.dp))
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onEditPeriod(selectedPeriod) }
+                                    .testTag("schedule_event_location_card"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = "Tempat acara",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Tempat Acara",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                        )
+                                        Text(
+                                            text = selectedPeriod.eventLocation.ifBlank { "Belum ditentukan — ketuk untuk isi nama tempat" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Ubah",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Jatuh Tempo: ${formatDateMillis(selectedPeriod.dueDateMillis)}",
+                                text = "Tanggal Acara: ${formatDateMillis(selectedPeriod.dueDateMillis)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-
-                            if (selectedPeriod.statusEnum() == PeriodStatus.DRAWN && selectedPeriod.winnerName.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.EmojiEvents,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Pemenang: ${selectedPeriod.winnerName}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        )
-                                    }
-                                }
-                            }
 
                             Spacer(modifier = Modifier.height(12.dp))
                             Row(
@@ -357,6 +403,30 @@ fun ScheduleScreen(
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+
+    if (confirmDeletePeriod != null) {
+        val target = confirmDeletePeriod!!
+        AlertDialog(
+            onDismissRequest = { confirmDeletePeriod = null },
+            title = { Text("Hapus Jadwal?") },
+            text = { Text("Hapus \"${target.title}\" beserta catatan iuran di jadwal ini?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeletePeriod = null
+                        onDeletePeriod(target)
+                    }
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeletePeriod = null }) {
+                    Text("Batal")
+                }
+            },
+        )
     }
 }
 

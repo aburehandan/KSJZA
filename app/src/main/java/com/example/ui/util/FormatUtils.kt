@@ -2,11 +2,7 @@ package com.example.ui.util
 
 import com.example.data.model.ArisanGroup
 import com.example.data.model.ArisanMember
-import com.example.data.model.DrawHistory
 import com.example.data.model.PaymentPeriod
-import com.google.firebase.Timestamp
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -29,51 +25,27 @@ fun formatDateMillis(millis: Long): String {
     return sdf.format(Date(millis))
 }
 
-fun formatTimestamp(ts: Timestamp?): String {
-    val date = ts?.toDate() ?: return "Baru saja"
-    val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", indonesianLocale)
-    return sdf.format(date)
-}
-
-fun generateDrawAuditHash(
-    arisanId: String,
-    periodId: String,
-    winnerId: String,
-    candidateIds: List<String>,
-): String {
-    val nonceBytes = ByteArray(16)
-    SecureRandom().nextBytes(nonceBytes)
-    val nonceHex = nonceBytes.joinToString("") { "%02x".format(it) }
-    val raw = "$arisanId|$periodId|${System.currentTimeMillis()}|${candidateIds.sorted().joinToString(",")}|$winnerId|$nonceHex"
-    val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-    return digest.joinToString("") { "%02x".format(it) }
-}
-
 fun buildTransparencyReportText(
     arisan: ArisanGroup,
     totalArisanIn: Long,
-    totalArisanDisbursed: Long,
-    availableArisan: Long,
     totalKasIn: Long,
     totalKasOut: Long,
     availableKas: Long,
     members: List<ArisanMember>,
     activePeriod: PaymentPeriod?,
+    periods: List<PaymentPeriod>,
     paidArisanMemberIdsForActivePeriod: Set<String>,
     paidKasMemberIdsForActivePeriod: Set<String>,
-    draws: List<DrawHistory>,
 ): String {
     val activeMembers = members.filter { it.active }
     val sb = StringBuilder()
-    sb.appendLine("*LAPORAN TRANSPARANSI KSJZA*")
+    sb.appendLine("*LAPORAN KEGIATAN KSJZA*")
     sb.appendLine("Kegiatan Sarweh Jamaah Zainal Abidin")
     sb.appendLine("Grup: ${arisan.name}")
-    sb.appendLine("Siklus #${arisan.currentCycle} • Iuran Arisan ${formatRupiah(arisan.contributionAmount)} | Iuran Kas ${formatRupiah(arisan.kasAmount)} (${arisan.frequencyEnum().label})")
+    sb.appendLine("Iuran Arisan ${formatRupiah(arisan.contributionAmount)} | Iuran Kas ${formatRupiah(arisan.kasAmount)} (${arisan.frequencyEnum().label})")
     sb.appendLine()
     sb.appendLine("*1. Ringkasan Uang Arisan:*")
-    sb.appendLine("• Saldo Dana Arisan: ${formatRupiah(availableArisan)}")
-    sb.appendLine("• Total Arisan Masuk: ${formatRupiah(totalArisanIn)}")
-    sb.appendLine("• Total Tersalurkan ke Pemenang: ${formatRupiah(totalArisanDisbursed)}")
+    sb.appendLine("• Total Uang Arisan Terkumpul: ${formatRupiah(totalArisanIn)}")
     sb.appendLine()
     sb.appendLine("*2. Ringkasan Uang Kas Jamaah:*")
     sb.appendLine("• Saldo Uang Kas: ${formatRupiah(availableKas)}")
@@ -81,8 +53,10 @@ fun buildTransparencyReportText(
     sb.appendLine("• Total Pengeluaran Kas: ${formatRupiah(totalKasOut)}")
     sb.appendLine()
     if (activePeriod != null) {
-        sb.appendLine("*Status ${activePeriod.title}:*")
-        sb.appendLine("• Jatuh Tempo: ${formatDateMillis(activePeriod.dueDateMillis)}")
+        sb.appendLine("*Jadwal Aktif — ${activePeriod.title}:*")
+        val locationLabel = activePeriod.eventLocation.ifBlank { "Belum ditentukan" }
+        sb.appendLine("• Tempat Acara: $locationLabel")
+        sb.appendLine("• Tanggal: ${formatDateMillis(activePeriod.dueDateMillis)}")
         val paidArisan = activeMembers.filter { it.id in paidArisanMemberIdsForActivePeriod }.map { it.name }
         val unpaidArisan = activeMembers.filter { it.id !in paidArisanMemberIdsForActivePeriod }.map { it.name }
         sb.appendLine("• Arisan Lunas (${paidArisan.size}/${activeMembers.size}): ${if (paidArisan.isEmpty()) "-" else paidArisan.joinToString(", ")}")
@@ -93,28 +67,14 @@ fun buildTransparencyReportText(
         }
         sb.appendLine()
     }
-    sb.appendLine("*Riwayat Pemenang Terbaru:*")
-    if (draws.isEmpty()) {
-        sb.appendLine("• Belum ada pengundian.")
+    sb.appendLine("*Riwayat Jadwal & Tempat Acara:*")
+    if (periods.isEmpty()) {
+        sb.appendLine("• Belum ada jadwal pertemuan.")
     } else {
-        draws.take(5).forEach { draw ->
-            sb.appendLine("• Putaran #${draw.periodNumber}: ${draw.winnerName} (${formatRupiah(draw.prizeAmount)})")
-            sb.appendLine("  Kode Audit: ${draw.auditHash.take(16)}...")
+        periods.take(5).forEach { period ->
+            val location = period.eventLocation.ifBlank { "Tempat belum ditentukan" }
+            sb.appendLine("• ${period.title} (${formatDateMillis(period.dueDateMillis)}) — $location [${period.statusLabel()}]")
         }
     }
     return sb.toString().trim()
-}
-
-fun buildDrawResultShareText(arisanName: String, draw: DrawHistory): String {
-    return buildString {
-        appendLine("*HASIL PENGOCOKAN RESMI KSJZA*")
-        appendLine("Kegiatan Sarweh Jamaah Zainal Abidin")
-        appendLine("Grup: $arisanName")
-        appendLine("Putaran #${draw.periodNumber} (Siklus ${draw.cycleNumber})")
-        appendLine("Pemenang: *${draw.winnerName}*")
-        appendLine("Total Hadiah Arisan: ${formatRupiah(draw.prizeAmount)}")
-        appendLine("Peserta Undian (${draw.eligibleCount} orang): ${draw.candidateSummary}")
-        appendLine("Waktu: ${formatTimestamp(draw.drawnAt)}")
-        appendLine("Kode Verifikasi SHA-256: ${draw.auditHash}")
-    }.trim()
 }

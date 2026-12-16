@@ -1,10 +1,9 @@
 package com.example.data.model
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
 
 enum class ArisanFrequency(val label: String, val daysInterval: Int) {
     MINGGUAN("Mingguan", 7),
@@ -14,16 +13,6 @@ enum class ArisanFrequency(val label: String, val daysInterval: Int) {
     companion object {
         fun fromRaw(raw: String): ArisanFrequency =
             entries.firstOrNull { it.name == raw } ?: BULANAN
-    }
-}
-
-enum class PeriodStatus(val label: String) {
-    OPEN("Menunggu Undian"),
-    DRAWN("Sudah Diundi");
-
-    companion object {
-        fun fromRaw(raw: String): PeriodStatus =
-            entries.firstOrNull { it.name == raw } ?: OPEN
     }
 }
 
@@ -37,122 +26,138 @@ enum class KasTransactionType(val label: String) {
     }
 }
 
-@Keep
-@IgnoreExtraProperties
-data class UserProfile(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val displayName: String = "",
-    val email: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-)
-
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "arisan_groups")
 data class ArisanGroup(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val name: String = "",
+    @PrimaryKey val id: String,
+    val name: String,
     val description: String = "",
     val contributionAmount: Long = 0L,
     val kasAmount: Long = 0L,
     val frequency: String = ArisanFrequency.BULANAN.name,
-    val currentCycle: Long = 1L,
     val currentPeriod: Long = 1L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
 ) {
     fun frequencyEnum(): ArisanFrequency = ArisanFrequency.fromRaw(frequency)
 }
 
-@Keep
-@IgnoreExtraProperties
+@Entity(
+    tableName = "arisan_members",
+    foreignKeys = [
+        ForeignKey(
+            entity = ArisanGroup::class,
+            parentColumns = ["id"],
+            childColumns = ["arisanId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index(value = ["arisanId"])],
+)
 data class ArisanMember(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val arisanId: String = "",
-    val name: String = "",
+    @PrimaryKey val id: String,
+    val arisanId: String,
+    val name: String,
     val phone: String = "",
-    val hasWonInCycle: Boolean = false,
-    val wonPeriod: Long = 0L,
     val active: Boolean = true,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
-@Keep
-@IgnoreExtraProperties
+@Entity(
+    tableName = "payment_periods",
+    foreignKeys = [
+        ForeignKey(
+            entity = ArisanGroup::class,
+            parentColumns = ["id"],
+            childColumns = ["arisanId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index(value = ["arisanId"])],
+)
 data class PaymentPeriod(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val arisanId: String = "",
+    @PrimaryKey val id: String,
+    val arisanId: String,
     val periodNumber: Long = 1L,
-    val cycleNumber: Long = 1L,
-    val title: String = "",
+    val title: String,
+    val eventLocation: String = "",
     val dueDateMillis: Long = 0L,
     val contributionAmount: Long = 0L,
     val kasAmount: Long = 0L,
-    val status: String = PeriodStatus.OPEN.name,
-    val winnerMemberId: String = "",
-    val winnerName: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val completed: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
 ) {
-    fun statusEnum(): PeriodStatus = PeriodStatus.fromRaw(status)
+    fun statusLabel(): String = if (completed) "Selesai" else "Terjadwal"
 }
 
-@Keep
-@IgnoreExtraProperties
+@Entity(
+    tableName = "member_payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = ArisanGroup::class,
+            parentColumns = ["id"],
+            childColumns = ["arisanId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = PaymentPeriod::class,
+            parentColumns = ["id"],
+            childColumns = ["periodId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = ArisanMember::class,
+            parentColumns = ["id"],
+            childColumns = ["memberId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["arisanId"]),
+        Index(value = ["periodId"]),
+        Index(value = ["memberId"]),
+    ],
+)
 data class MemberPayment(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val arisanId: String = "",
-    val periodId: String = "",
-    val memberId: String = "",
-    val memberName: String = "",
+    @PrimaryKey val id: String,
+    val arisanId: String,
+    val periodId: String,
+    val memberId: String,
+    val memberName: String,
     val amount: Long = 0L,
     val paid: Boolean = false,
     val kasAmount: Long = 0L,
     val kasPaid: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
-@Keep
-@IgnoreExtraProperties
+@Entity(
+    tableName = "kas_transactions",
+    foreignKeys = [
+        ForeignKey(
+            entity = ArisanGroup::class,
+            parentColumns = ["id"],
+            childColumns = ["arisanId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index(value = ["arisanId"])],
+)
 data class KasTransaction(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val arisanId: String = "",
+    @PrimaryKey val id: String,
+    val arisanId: String,
     val type: String = KasTransactionType.INCOME.name,
-    val title: String = "",
+    val title: String,
     val note: String = "",
     val amount: Long = 0L,
-    val dateMillis: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val dateMillis: Long = System.currentTimeMillis(),
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
 ) {
     fun typeEnum(): KasTransactionType = KasTransactionType.fromRaw(type)
 }
-
-@Keep
-@IgnoreExtraProperties
-data class DrawHistory(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val arisanId: String = "",
-    val periodId: String = "",
-    val periodNumber: Long = 1L,
-    val cycleNumber: Long = 1L,
-    val winnerMemberId: String = "",
-    val winnerName: String = "",
-    val prizeAmount: Long = 0L,
-    val eligibleCount: Long = 1L,
-    val candidateSummary: String = "",
-    val auditHash: String = "",
-    @ServerTimestamp val drawnAt: Timestamp? = null,
-)
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
